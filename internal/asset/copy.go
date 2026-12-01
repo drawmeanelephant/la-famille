@@ -2,12 +2,15 @@ package asset
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,6 +23,21 @@ import (
 // graphAssetDir is the asset subdirectory holding the knowledge graph
 // explorer's bundle. It mirrors the path in internal/graphexplorer.AssetRel.
 const graphAssetDir = "graph"
+
+// SHA-256 hashes of stock explorer files from 81150c7 through 11de958.
+// Older init commands installed these files into the site asset directory.
+var legacyGraphAssetHashes = map[string][]string{
+	"graph/explorer.js": {
+		"2d1758fed4d4ff28227ae227f537251f2f72b3ec0aade77c2318b1df86979ac8",
+		"11d20e9a9421bacf823d80e4e0e5ed8f743b787bb85b8929df18a89f7c753843",
+		"8621f246be46513b886b44ed29e4659e24062327b77da8e21cbcec3f5f7ef670",
+		"84d8d025139f8cc918ca9e3f187fd1ab92b3b076cf646ce78c8e425c5a85c732",
+	},
+	"graph/explorer.css": {
+		"3533e583ea94524b3c251388ae2d48fd161cdc53ce934af6a3f7d7a043ebeeea",
+		"aa0d92d6b815887f6ae5b81b7f8ad5c6ba5acd60292dfd267e81a3153f32d8ae",
+	},
+}
 
 // resolveDir returns dir with symlinks resolved, falling back to the cleaned
 // path when it cannot be resolved (it may not exist yet). Paths that are
@@ -201,6 +219,19 @@ func CopyAssets(cfg config.Config, claim ClaimOutput) error {
 			// Ensure directory structure is built first
 			if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
 				return err
+			}
+
+			if hashes := legacyGraphAssetHashes[relSlash]; len(hashes) != 0 {
+				source, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				sum := sha256.Sum256(source)
+				if slices.Contains(hashes, hex.EncodeToString(sum[:])) {
+					// The embedded graph template and bundle must ship together.
+					// #nosec G306 -- published artifact must be readable by the web server (#637)
+					return os.WriteFile(destPath, files[relSlash], 0o644)
+				}
 			}
 
 			srcStat, err := d.Info()

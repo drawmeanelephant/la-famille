@@ -123,8 +123,8 @@ runtime, set `include_unused_theme_assets: true` in `config.yaml`.
 ### 8. Knowledge Graph Explorer (`graph/index.html`)
 
 - **Generation:** Written to `<output_dir>/graph/index.html` when the `graph_explorer` config option is true (default). When disabled, neither the page nor its companion assets directory are emitted and no nav link is injected into layouts.
-- **Companion assets:** `assets/graph/explorer.js` and `assets/graph/explorer.css` are copied into `<output_dir>/assets/graph/` by the asset pipeline. A released binary embeds fallback copies; files present in the selected site asset directory remain authoritative overrides.
-- **Runtime semantics:** The page is fully static — it loads `../graph.json`, `../meta.json`, and `../backlinks.json` via relative fetches and never contacts a remote host. A `<link rel="canonical">` is emitted only when `siteurl` is configured; without it the page works the same when opened directly via `file://`.
+- The build publishes `explorer.js` and `explorer.css` in `<output_dir>/assets/graph/`. When the site contains unchanged copies from a known older bundle, the build publishes the current embedded files and leaves the source copies intact. If you customize the graph assets, keep them compatible with the generated template.
+- Serve the output directory over HTTP. The page fetches `data.json` from its own directory. The generator adds a canonical link when you configure `siteurl`.
 - **No change to existing contracts:** The explorer's writer does NOT extend `graph.json`, `meta.json`, or `backlinks.json`. It emits its own `graph/data.json` payload, assembled in Go from the same graph the build already computed. Public URLs there follow the path each page was actually written to, so front-matter `slug:` overrides and sub-path deployments (for example a GitHub Pages project site) both produce correct links.
 
 ### Manual Navigation Snippet
@@ -154,7 +154,7 @@ The explorer flags a page as **orphan** when it has zero inbound links unless th
 
 ### Large-Site Threshold
 
-Sites with **≥ 500 nodes** default to a search-first view; the graph visualization is suppressed until the user clicks a search suggestion. The threshold is exposed in the page footer so future tuning can be done without code changes.
+On sites with **500 pages or more**, select a search result to open focus mode for that page. Turn off **Focus selection** to see the overview.
 
 ---
 
@@ -253,10 +253,10 @@ including clean-URL directories and the graph explorer's payload/assets.
 | Aspect | Detail |
 | :--- | :--- |
 | **Page path** | `<output_dir>/graph/index.html` (controlled by `graph_explorer: true` config, **default: true**) |
-| **Companion bundle** | `<output_dir>/assets/graph/explorer.{js,css}` copied from the selected site asset directory when present, otherwise supplied by the released binary's embedded fallback |
-| **Data sources** | `../graph.json`, `../meta.json`, `../backlinks.json` (loaded at runtime via relative fetches) |
-| **Runtime network calls** | None. The page is fully static; no remote scripts, fonts, or APIs are loaded. |
-| **Canonical URL** | Emitted only when `siteurl` is configured. Otherwise the page works the same when opened directly via `file://`. |
+| **Companion bundle** | `<output_dir>/assets/graph/explorer.{js,css}`. The build uses the embedded bundle for missing files and known older stock copies. |
+| **Data source** | `graph/data.json`, fetched relative to the explorer page. |
+| **Runtime network calls** | Same-origin requests for the payload and companion bundle. |
+| **Canonical URL** | The generator adds a canonical link when you configure `siteurl`. |
 | **Slug handling** | Public URLs are resolved by the generator from the output path each page was written to, so frontmatter `slug:` overrides link correctly. |
 | **Sub-path deploys** | URLs include the base path from `siteurl`, so a project site such as `https://user.github.io/project` links to `/project/...` rather than `/...`. |
 | **Link direction** | Inbound and outbound neighbours are computed once in `internal/graph.Adjacency` from the `[source, target]` edge list, deduplicated and sorted. The client renders them; it does not re-derive them. |
@@ -264,7 +264,7 @@ including clean-URL directories and the graph explorer's payload/assets.
 
 ### Threshold for large sites
 
-Sites with **≥ 500 nodes** open in search-first mode; the graph visualization stays suppressed until the user clicks a search suggestion. The threshold is exposed in the page footer so future tuning can be done without code changes.
+On sites with **500 pages or more**, select a search result to open focus mode for that page. Turn off **Focus selection** to see the overview.
 
 ### Manual Navigation Anchor
 
