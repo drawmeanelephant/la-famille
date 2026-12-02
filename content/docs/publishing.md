@@ -123,7 +123,7 @@ runtime, set `include_unused_theme_assets: true` in `config.yaml`.
 ### 8. Knowledge Graph Explorer (`graph/index.html`)
 
 - **Generation:** Written to `<output_dir>/graph/index.html` when the `graph_explorer` config option is true (default). When disabled, neither the page nor its companion assets directory are emitted and no nav link is injected into layouts.
-- The build publishes `explorer.js` and `explorer.css` in `<output_dir>/assets/graph/`. When the site contains unchanged copies from a known older bundle, the build publishes the current embedded files and leaves the source copies intact. If you customize the graph assets, keep them compatible with the generated template.
+- The build publishes `explorer.js` and `explorer.css` in `<output_dir>/assets/graph/`. New sites get the embedded bundle at build time. When the site contains unchanged copies from a known older bundle, the build publishes the current embedded files and leaves the source copies intact. If you customize the graph assets, keep them compatible with the generated template.
 - Serve the output directory over HTTP. The page fetches `data.json` from its own directory. The generator adds a canonical link when you configure `siteurl`.
 - **No change to existing contracts:** The explorer's writer does NOT extend `graph.json`, `meta.json`, or `backlinks.json`. It emits its own `graph/data.json` payload, assembled in Go from the same graph the build already computed. Public URLs there follow the path each page was actually written to, so front-matter `slug:` overrides and sub-path deployments (for example a GitHub Pages project site) both produce correct links.
 

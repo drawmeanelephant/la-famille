@@ -106,6 +106,7 @@ func TestInitAndBuildFromExplicitProjectRootOutsideProject(t *testing.T) {
 	for _, rel := range []string{
 		"public/index.html",
 		"public/graph/index.html",
+		"public/assets/graph/explorer.css",
 		"public/assets/graph/explorer.js",
 		".la-famille-cache.json",
 	} {

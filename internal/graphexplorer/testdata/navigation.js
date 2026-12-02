@@ -11,6 +11,35 @@
   }
   if (!active()) { setTimeout(check, 20); return; }
   try {
+    if (window.stepGraphFrame) {
+      const input = get('search-input');
+      const search = query => {
+        input.value = query;
+        input.dispatchEvent(new Event('input'));
+      };
+      const focus = get('toggle-focus-mode');
+      search('guide');
+      focus.click();
+      const preserved = input.value === 'guide' && nodes().some(n => n.dataset.id === 'z-guide')
+        && !nodes().some(n => n.dataset.id === 'index');
+      search('');
+      window.stepGraphFrame();
+      get('zoom-in').click();
+      search('about');
+      search('');
+      const circleX = () => document.querySelector('[data-id="about"] circle').getAttribute('cx');
+      const startX = circleX();
+      window.stepGraphFrame();
+      const afterX = circleX();
+      assert(preserved && afterX !== startX,
+        'large overview retains the query (' + preserved + ') and continues after zoom (' + (afterX !== startX) + ')');
+      for (let frame = 2; frame < 160; frame++) window.stepGraphFrame();
+      const settledX = circleX();
+      window.stepGraphFrame();
+      assert(settledX !== afterX && circleX() === settledX, 'overview completes and stops after its final frame');
+      document.body.dataset.navigationResult = 'passed';
+      return;
+    }
     assert(nodes().length === 3, 'dense overview should contain three connected pages');
     assert(get('starting-pages').querySelectorAll('a').length === 2, 'two rendered starting pages');
     assert(get('toggle-unlinked').textContent.includes('27'), 'unlinked count');
@@ -32,6 +61,18 @@
     assert(document.activeElement === active(), 'return to selected page');
     get('detail-close').click();
     get('starting-pages').querySelector('[data-node-link="index"]').click();
+    const detailsLink = get('details-link');
+    for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+      const event = new MouseEvent('click', {bubbles: true, cancelable: true, [modifier]: true});
+      let preserved = false;
+      // Block the browser's default after the application handler runs.
+      detailsLink.parentElement.addEventListener('click', e => {
+        preserved = !e.defaultPrevented;
+        e.preventDefault();
+      }, {once: true});
+      detailsLink.dispatchEvent(event);
+      assert(preserved, 'details link preserves ' + modifier);
+    }
     get('toggle-focus-mode').click();
     const edges = [...get('edges').children];
     assert(edges.length === 3 && edges.every(e => e.hasAttribute('marker-end')), 'three directed incident links');

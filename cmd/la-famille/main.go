@@ -271,10 +271,9 @@ func setupRootCmdState(cfg config.Config) (*cobra.Command, *cliState) {
 			if err != nil {
 				return fmt.Errorf("read embedded default assets: %w", err)
 			}
-			if !initCfg.GraphExplorer {
-				delete(assetFiles, "graph/explorer.css")
-				delete(assetFiles, "graph/explorer.js")
-			}
+			// The compiler publishes graph assets with its matching template.
+			delete(assetFiles, "graph/explorer.css")
+			delete(assetFiles, "graph/explorer.js")
 			if err := runtimeassets.InstallMissing(aDir, assetFiles, 0644); err != nil {
 				return fmt.Errorf("install default assets: %w", err)
 			}

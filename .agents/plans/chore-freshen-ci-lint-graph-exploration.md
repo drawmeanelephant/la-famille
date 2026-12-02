@@ -40,3 +40,20 @@ The upgrade test failed against the original copier and passed after the
 fix. A CLI build of a scaffold with v0.2.0 graph assets published the current
 bundle and preserved the source copies. Chrome verified both search cases,
 and the flagship site passed `publish-check`.
+
+## PR #686 review follow-up
+
+Keep the overview layout running when a reader takes control of the camera.
+Carry active searches from focus mode into the overview and preserve native
+modified clicks on details links. Stop `init` from copying graph assets into
+new site sources so future builds publish the matched compiler bundle.
+Existing custom assets, generated paths, and the graph payload stay compatible.
+
+Extend the browser fixture to check early camera interaction, the large-site
+search transition, and modified clicks. Verify that fresh `init` omits graph
+source files and that the subsequent build still publishes both assets.
+
+The original code failed the new init and Chromium checks. After the fixes,
+the 520-page fixture retained the search and completed the layout after zoom.
+The fresh-scaffold smoke test verified both graph assets at their public
+paths and passed `publish-check`.

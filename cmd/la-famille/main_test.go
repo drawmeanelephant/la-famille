@@ -680,9 +680,14 @@ func TestInitCommand_FreshProject(t *testing.T) {
 	if info, err := os.Stat(assetDir); os.IsNotExist(err) || !info.IsDir() {
 		t.Errorf("expected assets directory to be created by init")
 	}
-	for _, rel := range []string{"css/search.css", "css/theme-foundations.css", "css/theme.css", "css/layout-editorial.css", "css/layout-midnight.css", "js/search.js", "graph/explorer.css", "graph/explorer.js", "img/mascot-default.jpeg"} {
+	for _, rel := range []string{"css/search.css", "css/theme-foundations.css", "css/theme.css", "css/layout-editorial.css", "css/layout-midnight.css", "js/search.js", "img/mascot-default.jpeg"} {
 		if _, err := os.Stat(filepath.Join(assetDir, filepath.FromSlash(rel))); err != nil {
 			t.Errorf("expected embedded asset %s to be created by init: %v", rel, err)
+		}
+	}
+	for _, name := range []string{"explorer.css", "explorer.js"} {
+		if _, err := os.Stat(filepath.Join(assetDir, "graph", name)); !os.IsNotExist(err) {
+			t.Errorf("expected graph asset %s to be supplied at build time: %v", name, err)
 		}
 	}
 }

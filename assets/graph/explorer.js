@@ -712,7 +712,6 @@
   }
 
   function manualView() {
-    stopLayout();
     if (!state.camera) state.camera = Object.assign({}, state.fittedView);
     return state.camera;
   }
@@ -855,6 +854,10 @@
   }
 
   /* -- Events -- */
+  function isUnmodifiedClick(e) {
+    return e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+  }
+
   function bindEvents() {
     els.searchInput.addEventListener('input', onSearchInput);
     els.searchInput.addEventListener('keydown', onSearchKey);
@@ -882,6 +885,7 @@
     });
     document.querySelectorAll('[data-view-details]').forEach(function (link) {
       link.addEventListener('click', function (e) {
+        if (!isUnmodifiedClick(e)) return;
         e.preventDefault();
         $('kgx-page-title').focus();
       });
@@ -893,7 +897,7 @@
     els.toggleFocus.addEventListener('click', function () {
       if (!state.selected) return;
       state.filter.focus = !state.filter.focus;
-      clearSearch();
+      if (state.filter.focus) clearSearch();
       state.camera = null;
       refreshGraph();
       renderDetail(state.nodeIndex[state.selected]);
@@ -905,7 +909,7 @@
     });
     els.detail.addEventListener('click', function (e) {
       var link = e.target.closest('[data-node-link]');
-      if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (!link || !isUnmodifiedClick(e)) return;
       e.preventDefault();
       selectNode(link.dataset.nodeLink, true);
     });
