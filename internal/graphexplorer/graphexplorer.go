@@ -21,7 +21,6 @@ import (
 	"html/template"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/tbuddy/la-famille/internal/config"
 	"github.com/tbuddy/la-famille/internal/graph"
@@ -31,9 +30,7 @@ import (
 
 // LargeSiteThreshold is the node count at or above which the explorer opens in
 // search-first mode: the visualization is not drawn until the reader picks a
-// page, so a large site does not pay for rendering every node up front. The
-// threshold is surfaced in the page footer so it can be tuned here without
-// hunting through the client code.
+// page, so a large site does not pay for rendering every node up front.
 const LargeSiteThreshold = 500
 
 //go:embed assets/template.html
@@ -81,10 +78,8 @@ func AssetRel() string { return "../assets/graph/explorer" }
 // renderModel is the data passed to the embedded HTML template.
 type renderModel struct {
 	Title        string
-	PageTitle    string
 	Description  string
 	CanonicalURL string
-	FooterNote   string
 	SiteName     string
 	AssetCSSURL  string
 	AssetJSURL   string
@@ -136,10 +131,8 @@ func Write(in Input) (Result, error) {
 	assetRel := AssetRel()
 	model := renderModel{
 		Title:        explorerTitle(siteName),
-		PageTitle:    explorerTitle(siteName),
 		Description:  explorerDescription(siteName),
 		CanonicalURL: cfg.URLForOutputPath(IndexRel()),
-		FooterNote:   explorerFooter(siteName, len(data.Nodes)),
 		SiteName:     siteName,
 		AssetCSSURL:  assetRel + ".css",
 		AssetJSURL:   assetRel + ".js",
@@ -168,12 +161,4 @@ func explorerTitle(siteName string) string {
 
 func explorerDescription(siteName string) string {
 	return "Interactive explorer of all " + siteName + " pages and their internal links."
-}
-
-func explorerFooter(siteName string, nodeCount int) string {
-	return strings.Join([]string{
-		"Knowledge Graph for " + siteName + ".",
-		fmt.Sprintf("%d nodes.", nodeCount),
-		fmt.Sprintf("Sites at or above %d nodes open in search-first mode so the visualization stays readable.", LargeSiteThreshold),
-	}, " ")
 }

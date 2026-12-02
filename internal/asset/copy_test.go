@@ -1,6 +1,9 @@
 package asset
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,6 +231,67 @@ func TestCopyAssets_SiteOverrideBeatsEmbeddedFallback(t *testing.T) {
 	}
 	if string(got) != "site override" {
 		t.Errorf("site asset override = %q, want site override", got)
+	}
+}
+
+func TestCopyAssets_UpgradesStockGraphWithoutEditingSiteFiles(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{
+		AssetDir:      filepath.Join(dir, "assets"),
+		OutputDir:     filepath.Join(dir, "public"),
+		GraphExplorer: true,
+	}
+	if err := os.MkdirAll(filepath.Join(cfg.AssetDir, "graph"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	current, err := runtimeassets.DefaultAssetFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stock := make(map[string][]byte)
+	for _, name := range []string{"explorer.js", "explorer.css"} {
+		// These fixtures are the exact source bytes installed by v0.2.0 init.
+		compressed, err := os.ReadFile(filepath.Join("testdata", "v0.2.0-"+name+".gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := gzip.NewReader(bytes.NewReader(compressed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(reader)
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel := "graph/" + name
+		stock[rel] = data
+		if err := os.WriteFile(filepath.Join(cfg.AssetDir, rel), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := CopyAssets(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	for rel, old := range stock {
+		source, err := os.ReadFile(filepath.Join(cfg.AssetDir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(source, old) {
+			t.Errorf("source %s changed during build", rel)
+		}
+		published, err := os.ReadFile(filepath.Join(cfg.OutputDir, "assets", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(published, current[rel]) {
+			t.Errorf("published %s must match the current embedded bundle", rel)
+		}
 	}
 }
 

@@ -56,7 +56,7 @@ As part of the JSON Output step, the generator produces a few specialized files 
 
 ### Explorer Consumption Contract
 
-The Knowledge Graph Explorer renders a payload the generator assembles. After `Build()` writes `graph.json`, `meta.json`, and `backlinks.json`, the generator invokes `internal/graphexplorer.Write()`, which renders `<output>/graph/index.html` from an embedded HTML template (`internal/graphexplorer/assets/template.html`) and writes `<output>/graph/data.json` beside it. The template references the companion client bundle (`<output>/assets/graph/explorer.{js,css}`); the asset pipeline prefers files from the selected project and fills missing runtime files from the release-owned embedded bundle.
+The Knowledge Graph Explorer renders a payload the generator assembles. After `Build()` writes `graph.json`, `meta.json`, and `backlinks.json`, the generator invokes `internal/graphexplorer.Write()`, which renders `<output>/graph/index.html` from an embedded HTML template (`internal/graphexplorer/assets/template.html`) and writes `<output>/graph/data.json` beside it. The template references the companion client bundle (`<output>/assets/graph/explorer.{js,css}`); the asset pipeline uses the embedded bundle for missing files and known older stock copies. Customized files in the project take precedence.
 
 `data.json` is built by `graphexplorer.BuildData`, which resolves link direction via `graph.Adjacency`, classifies each node (rendered / raw / stub / orphan), and computes each page's public URL from the output path it was written to. Doing this once in Go keeps the rules covered by tests and stops the browser and the generator from disagreeing about the same graph.
 

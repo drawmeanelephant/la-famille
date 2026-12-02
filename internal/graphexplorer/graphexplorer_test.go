@@ -416,7 +416,7 @@ func TestWriteIsByteDeterministicForSameInputs(t *testing.T) {
 
 /* -- Page metadata -- */
 
-func TestExplorerFooterReflectsNodeCountAndThreshold(t *testing.T) {
+func TestExplorerPageExposesKeyboardSearchAndMapControls(t *testing.T) {
 	dir := t.TempDir()
 	cfg := writeMinimumSite(t, dir)
 	res, err := Write(sampleInput(cfg))
@@ -424,11 +424,32 @@ func TestExplorerFooterReflectsNodeCountAndThreshold(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(mustRead(t, res.IndexPath))
-	if !strings.Contains(html, "4 nodes.") {
-		t.Errorf("footer should report the payload node count; got: %.400s", html)
+	for _, control := range []string{
+		`role="combobox"`,
+		`aria-autocomplete="list"`,
+		`aria-controls="kgx-suggestions"`,
+		`id="kgx-zoom-in"`,
+		`id="kgx-zoom-out"`,
+		`id="kgx-fit-view"`,
+		`aria-label="Graph view"`,
+		`href="#kgx-detail"`,
+		`id="kgx-mobile-selection"`,
+		`id="kgx-return-map"`,
+		`id="kgx-starting-pages"`,
+		`id="kgx-toggle-unlinked"`,
+		`id="kgx-arrow"`,
+		`href="../"`,
+	} {
+		if !strings.Contains(html, control) {
+			t.Errorf("generated graph page missing %s", control)
+		}
 	}
-	if !strings.Contains(html, "500 nodes") {
-		t.Errorf("footer should surface the large-site threshold")
+	var data Data
+	if err := json.Unmarshal(mustRead(t, res.DataPath), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.LargeSiteThreshold != LargeSiteThreshold {
+		t.Errorf("large site threshold = %d, want %d", data.LargeSiteThreshold, LargeSiteThreshold)
 	}
 }
 
@@ -502,7 +523,7 @@ func TestIndexPathAndRelAreStable(t *testing.T) {
 func TestShippedJSConsumesPayloadAndDoesNotRederiveIt(t *testing.T) {
 	js := readRepoFile(t, "assets/graph/explorer.js")
 
-	for _, needle := range []string{"data.json", "suppressed", "revealGraph", "applyFocusMode", "history.replaceState"} {
+	for _, needle := range []string{"data.json", "suppressed", "applyFocusMode", "history.replaceState"} {
 		if !strings.Contains(js, needle) {
 			t.Errorf("explorer.js missing required anchor: %s", needle)
 		}
@@ -544,7 +565,7 @@ func TestShippedCSSBacksItsAccessibilityClasses(t *testing.T) {
 	}
 	// Every kgx- class the template relies on must actually exist in the
 	// stylesheet, or the markup is decorative only.
-	for _, class := range []string{".kgx-sr-only", ".kgx-skip-link", ".kgx-skip-link:focus", ".kgx-detail-close"} {
+	for _, class := range []string{".kgx-skip-link", ".kgx-skip-link:focus", ".kgx-detail-close"} {
 		if !strings.Contains(css, class) {
 			t.Errorf("CSS missing %s, so the template class does nothing", class)
 		}
@@ -586,17 +607,15 @@ func jsFunctionBody(t *testing.T, js, name string) string {
 }
 
 func TestShippedJSSelectNodeRefreshesControlsOnEveryPath(t *testing.T) {
-	body := jsFunctionBody(t, readRepoFile(t, "assets/graph/explorer.js"), "selectNode")
-	elseAt := strings.Index(body, "} else {")
-	if elseAt < 0 {
-		t.Fatal("selectNode no longer has the redraw-only branch this test guards")
-	}
-	branch := body[elseAt:]
-	if end := strings.Index(branch, "updateUrl()"); end >= 0 {
-		branch = branch[:end]
-	}
-	if !strings.Contains(branch, "renderControls()") {
-		t.Error("selectNode must call renderControls() when it only redraws, or the Focus toggle stays disabled after picking a search suggestion")
+	js := readRepoFile(t, "assets/graph/explorer.js")
+	for _, step := range []struct{ caller, call string }{
+		{"selectNode", "refreshSelection()"},
+		{"refreshSelection", "refreshGraph()"},
+		{"refreshGraph", "renderControls()"},
+	} {
+		if !strings.Contains(jsFunctionBody(t, js, step.caller), step.call) {
+			t.Errorf("%s must call %s to keep the Focus control in sync with selection", step.caller, step.call)
+		}
 	}
 }
 
@@ -618,10 +637,13 @@ func TestShippedJSLayoutKeepsUnlinkedNodesReadable(t *testing.T) {
 		t.Error("placeUnlinked must select nodes via isUnlinked")
 	}
 	fit := jsFunctionBody(t, js, "fitView")
-	for _, needle := range []string{"_visible", "LABEL_CHAR_WIDTH", "viewBox"} {
+	for _, needle := range []string{"_visible", "labelWidth", "renderView()"} {
 		if !strings.Contains(fit, needle) {
 			t.Errorf("fitView must frame visible nodes and their labels; missing %s", needle)
 		}
+	}
+	if !strings.Contains(jsFunctionBody(t, js, "renderView"), "viewBox") {
+		t.Error("renderView must apply the fitted or manual camera to the viewBox")
 	}
 	for _, caller := range []string{"renderGraph", "updatePositions"} {
 		if !strings.Contains(jsFunctionBody(t, js, caller), "fitView()") {

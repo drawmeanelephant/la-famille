@@ -85,7 +85,7 @@ go run ./cmd/la-famille build [flags]
 
 *Example:* `go run ./cmd/la-famille build -c my_docs -o dist -t templates/custom.html`
 
-After the build, a static Knowledge Graph Explorer page is also written to `<output>/graph/index.html` (default enabled). The explorer page is self-contained — opening it directly in a browser, or serving the `public/` directory with any static file server, works without any runtime backend. To opt out, set `graph_explorer: false` in `config.yaml`.
+By default, the build writes the Knowledge Graph Explorer to `<output>/graph/index.html`. Use `la-famille serve` or serve the output directory with a static file server so the browser can fetch `graph/data.json`. Set `graph_explorer: false` in `config.yaml` to disable the explorer.
 
 `init` installs the embedded default layout, required partial, and runtime
 assets only when the corresponding site files are absent. Existing site files
