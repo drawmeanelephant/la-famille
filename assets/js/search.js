@@ -99,8 +99,8 @@
 
                     const li = document.createElement("li");
                     const a = document.createElement("a");
-                    // encodeURI on interpolated variables to prevent DOM-based XSS
-                    a.href = encodeURI(item.u);
+                    // The generator already escapes each path segment in u and gu.
+                    a.href = item.u;
                     a.className = "search-result-link";
 
                     const titleDiv = document.createElement("div");
@@ -137,7 +137,7 @@
                         tags.forEach((tag, i) => {
                             const badge = document.createElement("a");
                             badge.className = "search-result-tag";
-                            badge.href = encodeURI(tagURLs[i] || "/tags/" + encodeURIComponent(tag) + "/");
+                            badge.href = tagURLs[i] || searchBase + "/tags/" + encodeURIComponent(tag) + "/";
                             badge.textContent = "#" + tag;
                             tagsDiv.appendChild(badge);
                         });
