@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -73,11 +74,19 @@ func TestSearchLinksInChromium(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
+			args := []string{"--headless", "--disable-gpu", "--user-data-dir=" + t.TempDir()}
+			if runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true" {
+				// Match the graph test's runner options only for this local CI fixture.
+				args = append(args, "--no-sandbox", "--disable-dev-shm-usage")
+			}
+			args = append(args, "--virtual-time-budget=5000", "--dump-dom", server.URL+"/test")
 			// #nosec G204 -- local Chromium and a loopback fixture.
-			out, err := exec.CommandContext(ctx, chrome, "--headless", "--disable-gpu", "--user-data-dir="+t.TempDir(),
-				"--virtual-time-budget=5000", "--dump-dom", server.URL+"/test").Output()
+			cmd := exec.CommandContext(ctx, chrome, args...)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("Chromium: %v\n%s", err, stderr.String())
 			}
 			_, result, ok := strings.Cut(string(out), `data-links="`)
 			links, _, _ := strings.Cut(result, `"`)
