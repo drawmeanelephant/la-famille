@@ -49,10 +49,6 @@ var raoulPoses = []string{
 	"  .---.\n ( @ ^ )\n  )   (\n (v|v|v)\n  / | \\\n   /|\\",
 }
 
-func staticRaoul() string {
-	return tintRainbow(raoulPoses[0], 0)
-}
-
 func animatedRaoul(frame int) string {
 	return tintRainbow(raoulPoses[frame%len(raoulPoses)], frame)
 }

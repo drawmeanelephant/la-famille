@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tbuddy/la-famille/internal/logger"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 	"github.com/tbuddy/la-famille/internal/config"
 	sitediff "github.com/tbuddy/la-famille/internal/diff"
 	"github.com/tbuddy/la-famille/internal/generator"
+	"github.com/tbuddy/la-famille/internal/logger"
 	"github.com/tbuddy/la-famille/internal/ragexport"
 	"github.com/tbuddy/la-famille/internal/watcher"
 )
@@ -95,6 +95,8 @@ const (
 
 type menuOption struct {
 	label string
+	act   act
+	hint  string
 }
 
 type tickMsg time.Time
@@ -144,7 +146,9 @@ type model struct {
 	diagnostics       []diagnostic
 	workEvents        []string
 	cursor            int
-	frame             int
+	show              performance
+	tickPending       bool
+	ragSummary        string
 	screen            screen
 	workCompleted     int
 	workTotal         int
@@ -156,6 +160,7 @@ type model struct {
 	menuOpen          bool
 	working           bool
 	servePending      bool
+	rebuildFailed     bool
 	spinner           spinner.Model
 	progress          progress.Model
 	confetti          int
@@ -170,21 +175,22 @@ func initialModel(cfg config.Config) model {
 		cfg:    cfg,
 		screen: screenMenu,
 		choices: []menuOption{
-			{"Build Site"},
-			{"Serve Site"},
-			{"Toggle Watch Mode"},
-			{"Stats"},
-			{"Changes"},
-			{"Diagnostics"},
-			{"RAG Export"},
-			{"Help"},
-			{"Just Raoul"},
+			{"Build Site", raoul, "Bake a fresh site"},
+			{"Serve Site", skater, "Preview on localhost"},
+			{"Toggle Watch Mode", skater, "Switch live reload"},
+			{"Stats", maestro, "Check content health"},
+			{"Changes", maestro, "Read the build ledger"},
+			{"Diagnostics", janitor, "Find fixes for errors"},
+			{"RAG Export", maestro, "Bundle your Markdown"},
+			{"Help", janitor, "See all shortcuts"},
+			{"Just Raoul", raoul, "Meet the whole cast"},
 		},
 		menuOpen: true,
 		spinner:  newCookSpinner(),
 		progress: newGlowProgress(40),
 	}
 	m.loadLedger()
+	m.ragSummary = ragSummary(cfg.RagDir)
 	return m
 }
 
@@ -365,7 +371,7 @@ func serveMux(cfg config.Config, watch bool) *http.ServeMux {
 	return mux
 }
 
-func (m *model) startServing() tea.Cmd {
+func (m *model) startServing() {
 	if m.cfg.WatchMode {
 		m.startWatcher()
 	}
@@ -397,14 +403,8 @@ func (m *model) startServing() tea.Cmd {
 		})
 	}()
 	m.screen = screenServe
-	m.frame = 0
-	return tickCmd()
-}
-
-func tickCmd() tea.Cmd {
-	return tea.Tick(time.Millisecond*250, func(t time.Time) tea.Msg {
-		return tickMsg(t)
-	})
+	m.show.frame, m.show.trick = 0, 0
+	m.rebuildFailed = false
 }
 
 func buildProgressCmd(cfg config.Config) tea.Cmd {
@@ -433,6 +433,39 @@ func buildProgressCmd(cfg config.Config) tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if next.screen == screenMenu && m.screen != screenMenu {
+		next.ragSummary = ragSummary(next.cfg.RagDir)
+	}
+	// A pending tick belongs to the program, not the screen that requested it.
+	// Reuse it across rapid navigation rather than starting parallel clocks.
+	if !next.tickPending && next.animating() {
+		next.tickPending = true
+		delay := 200 * time.Millisecond
+		if next.screen == screenRaoul {
+			delay = 100 * time.Millisecond
+		}
+		cmd = tea.Batch(cmd, tea.Tick(delay, func(t time.Time) tea.Msg { return tickMsg(t) }))
+	}
+	return next, cmd
+}
+
+func (m model) animating() bool {
+	if m.show.paused {
+		return false
+	}
+	switch m.screen {
+	case screenMenu:
+		return m.height >= 16 && m.width >= 40
+	case screenRaoul, screenServe:
+		return true
+	case screenWorking:
+		return m.workDone() && m.confetti > 0
+	}
+	return false
+}
+
+func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
 
 	case tea.WindowSizeMsg:
@@ -442,7 +475,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.screen == screenRaoul && m.show.handleKey(msg.String()) {
+			return m, nil
+		}
 		switch msg.String() {
+		case "p":
+			if m.screen == screenMenu || m.screen == screenRaoul || m.screen == screenServe {
+				m.show.paused = !m.show.paused
+			}
+			return m, nil
 		case "ctrl+c":
 			m.stopServing()
 			return m, tea.Quit
@@ -553,8 +594,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, tea.Quit
 				case "Just Raoul":
 					m.screen = screenRaoul
-					m.frame = 0
-					return m, tickCmd()
+					m.show.frame, m.show.trick = 0, 0
+					return m, nil
 				case "Stats":
 					m.screen = screenStats
 					return m, nil
@@ -633,6 +674,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case spinner.TickMsg:
 		if m.screen == screenWorking && !m.workDone() {
+			if !m.show.paused {
+				m.show.frame++
+			}
 			var cmd tea.Cmd
 			m.spinner, cmd = m.spinner.Update(msg)
 			return m, cmd
@@ -644,21 +688,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tickMsg:
-		switch m.screen {
-		case screenRaoul, screenServe:
-			m.frame = (m.frame + 1) % len(raoulPoses)
-			return m, tickCmd()
-		case screenWorking:
-			if m.confetti > 0 {
+		m.tickPending = false
+		if m.animating() {
+			m.show.frame++
+			if (m.screen == screenRaoul || m.screen == screenServe) && m.show.trick > 0 {
+				m.show.trick--
+			}
+			if m.screen == screenWorking {
 				m.confetti--
-				return m, tickCmd()
 			}
 		}
 
 	case statsUpdateMsg:
+		m.rebuildFailed = msg.err != nil
 		if msg.err != nil {
 			m.addDiagnostic("error", fmt.Errorf("watch rebuild failed: %w", msg.err))
+			m.show.trick = 0
 			return m, nil
+		}
+		if m.screen == screenServe && !m.show.paused && msg.res.ErrorCount == 0 {
+			m.show.trick = trickFrames
 		}
 		newRes := msg.res
 		m.stats = &newRes
@@ -704,11 +753,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.workMsg = "Unable to start serve (initial build failed)"
 				return m, nil
 			}
-			return m, m.startServing()
+			m.startServing()
+			return m, nil
 		}
-		if msg.err == nil {
+		if msg.err == nil && !m.show.paused {
 			m.confetti = confettiTotalFrames
-			return m, tickCmd()
 		}
 
 	case workProgressMsg:
@@ -771,7 +820,7 @@ var (
 			Bold(true)
 
 	offBadge = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("240"))
+			Foreground(lipgloss.Color("246"))
 
 	panelBorder = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
@@ -784,20 +833,11 @@ var (
 			Padding(0, 1)
 )
 
-func (m model) renderStatusPanel(maxWidth int) string {
-	var sb strings.Builder
-
-	sb.WriteString(headerStyle.Render("📊 DASHBOARD STATUS ✨") + "\n")
-	sb.WriteString(accentStyle.Render(strings.Repeat("─", 24)) + "\n\n")
-
-	// 1. Watch Mode
+func (m model) statusLines() []string {
 	watchStr := offBadge.Render("DISABLED")
 	if m.cfg.WatchMode {
 		watchStr = successBadge.Render("ENABLED")
 	}
-	sb.WriteString(fmt.Sprintf("%s %s\n", subtleStyle.Render("Watch Mode:"), watchStr))
-
-	// 2. Server Status
 	serverStr := offBadge.Render("OFF")
 	if m.server != nil {
 		port := m.cfg.Port
@@ -806,9 +846,6 @@ func (m model) renderStatusPanel(maxWidth int) string {
 		}
 		serverStr = infoBadge.Render(fmt.Sprintf("RUNNING (127.0.0.1:%d)", port))
 	}
-	sb.WriteString(fmt.Sprintf("%s %s\n", subtleStyle.Render("Server Status:"), serverStr))
-
-	// 3. Build Phase
 	phaseStr := subtleStyle.Render("Idle")
 	if m.workPhase != "" {
 		if m.workPhase == "Complete" {
@@ -819,9 +856,6 @@ func (m model) renderStatusPanel(maxWidth int) string {
 			phaseStr = warningBadge.Render(m.workPhase)
 		}
 	}
-	sb.WriteString(fmt.Sprintf("%s %s\n", subtleStyle.Render("Build Phase:"), phaseStr))
-
-	// 4. Cache Status
 	cacheStr := subtleStyle.Render("N/A")
 	if m.stats != nil {
 		if m.stats.CacheHit {
@@ -830,26 +864,26 @@ func (m model) renderStatusPanel(maxWidth int) string {
 			cacheStr = warningBadge.Render("MISS")
 		}
 	}
-	sb.WriteString(fmt.Sprintf("%s %s\n", subtleStyle.Render("Cache Status:"), cacheStr))
-
-	// 5. Diagnostics
 	diagStr := successBadge.Render("OK")
 	if m.workErr != nil {
-		diagStr = errorBadge.Render(fmt.Sprintf("1 error (%v)", m.workErr))
+		diagStr = errorBadge.Render("Error (d)")
 	} else if m.stats != nil && m.stats.ErrorCount > 0 {
-		diagStr = warningBadge.Render(fmt.Sprintf("%d build warnings/errors", m.stats.ErrorCount))
+		diagStr = warningBadge.Render(fmt.Sprintf("%d errors (d)", m.stats.ErrorCount))
+	} else if len(m.diagnostics) > 0 {
+		diagStr = warningBadge.Render(fmt.Sprintf("%d items (d)", len(m.diagnostics)))
 	}
-	sb.WriteString(fmt.Sprintf("%s %s\n", subtleStyle.Render("Diagnostics:"), diagStr))
-
-	// 6. Build Stats Summary
+	lines := []string{
+		"Watch Mode: " + watchStr, "Cache Status: " + cacheStr,
+		"Server Status: " + serverStr, "Build Phase: " + phaseStr,
+		"Diagnostics: " + diagStr, m.ragSummary,
+	}
 	if m.stats != nil {
-		sb.WriteString(fmt.Sprintf("%s %d ms | %s %d pages\n",
-			subtleStyle.Render("Duration:"), m.stats.Duration.Milliseconds(),
-			subtleStyle.Render("Generated:"), m.stats.PageCount))
+		lines = append(lines, fmt.Sprintf("%d pages in %d ms", m.stats.PageCount, m.stats.Duration.Milliseconds()))
 	}
+	return lines
+}
 
-	// 7. RAG Estimates Summary
-	ragDir := m.cfg.RagDir
+func ragSummary(ragDir string) string {
 	if ragDir == "" {
 		ragDir = "rag-archive"
 	}
@@ -863,75 +897,18 @@ func (m model) renderStatusPanel(maxWidth int) string {
 				}
 			}
 		}
-		sb.WriteString(fmt.Sprintf("%s ~%d tokens\n", subtleStyle.Render("RAG Tokens:"), totalTokens))
-	} else {
-		sb.WriteString(fmt.Sprintf("%s Not exported\n", subtleStyle.Render("RAG Archive:")))
+		return fmt.Sprintf("RAG Tokens: ~%d", totalTokens)
 	}
-
-	style := panelBorder
-	if maxWidth > 4 {
-		style = style.MaxWidth(maxWidth)
-	}
-	return style.Render(sb.String())
+	return "RAG Archive: Not exported"
 }
 
 func (m model) View() string {
 	switch m.screen {
 	case screenMenu:
-		isWide := m.width >= 80 || m.width <= 0
-		effectiveWidth := m.width
-		if effectiveWidth <= 0 {
-			effectiveWidth = 80
-		}
-
-		var leftBuf strings.Builder
-		leftBuf.WriteString(accentStyle.Render(staticRaoul()) + "\n\n")
-		leftBuf.WriteString(titleStyle.Render("Welcome to La Famille TUI ✨") + "\n\n")
-		leftBuf.WriteString(headerStyle.Render("🍔 OCTOBURGER MENU 🍔") + "\n")
-
-		if !m.menuOpen {
-			leftBuf.WriteString("\nMenu closed. Press m to open • d: Diagnostics • w: Watch • ?: Help • q: Quit")
-		} else {
-			for i, choice := range m.choices {
-				cursor := "  "
-				style := subtleStyle
-				if m.cursor == i {
-					cursor = "✦ "
-					// focus-visible: mirror templates/layout.html focus-visible:outline pattern with underline + background highlight for a11y
-					style = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true).Underline(true).Background(lipgloss.Color("236"))
-				}
-				leftBuf.WriteString(fmt.Sprintf("%s %s\n", cursor, style.Render(choice.label)))
-			}
-			leftBuf.WriteString("\n↑/k, ↓/j: Navigate • Enter/Space: Select • m: Menu • d: Diagnostics • w: Watch • ?: Help • q: Quit")
-		}
-
-		if isWide {
-			leftColWidth := 38
-			if effectiveWidth > 90 {
-				leftColWidth = 42
-			}
-			rightColWidth := effectiveWidth - leftColWidth - 4
-			if rightColWidth < 35 {
-				rightColWidth = 35
-			}
-
-			leftView := lipgloss.NewStyle().Width(leftColWidth).Render(leftBuf.String())
-			rightView := m.renderStatusPanel(rightColWidth)
-			return lipgloss.JoinHorizontal(lipgloss.Top, leftView, "  ", rightView)
-		}
-
-		// Compact stacked layout for narrow screens
-		statusView := m.renderStatusPanel(effectiveWidth - 2)
-		stacked := lipgloss.JoinVertical(lipgloss.Left, leftBuf.String(), "\n", statusView)
-		return lipgloss.NewStyle().MaxWidth(effectiveWidth).Render(stacked)
+		return m.menuView()
 
 	case screenRaoul:
-		s := accentStyle.Render(animatedRaoul(m.frame))
-		s += "\n\nJust Raoul doing mascot work.\n\nPress d for diagnostics • Press ?/h for help • Press Esc or q to go back to main menu."
-		if m.width > 0 {
-			return lipgloss.NewStyle().MaxWidth(m.width).Render(s)
-		}
-		return s
+		return m.stageView()
 
 	case screenStats:
 		s := titleStyle.Render("Stats Dashboard") + "\n\n"
@@ -1097,6 +1074,8 @@ func (m model) View() string {
 		s += "  c            Clear diagnostics (in Diagnostics drawer)\n"
 		s += "  l            Open Changes (last successful build)\n"
 		s += "  r            Regressions-only filter (in Changes)\n"
+		s += "  p            Pause/resume Raoul (menu, serve, Just Raoul)\n"
+		s += "  ← / →        Switch act in Just Raoul; Space performs a trick\n"
 		s += "  Esc / q      Go back / close menu / quit\n"
 		s += "  Ctrl+C       Force quit application\n\n"
 		s += headerStyle.Render("Workflow Hints") + "\n"
@@ -1112,9 +1091,14 @@ func (m model) View() string {
 		return s
 
 	case screenWorking:
+		panelWidth := m.width
+		withMascot := m.width >= 80 && m.height >= 20
+		if withMascot {
+			panelWidth -= spriteWidth
+		}
 		s := titleStyle.Render("Task Progress") + "\n\n"
 		if m.confetti > 0 && m.workDone() {
-			s = confettiRain(confettiTotalFrames-m.confetti, confettiWidth(m.width)) + "\n" + s
+			s = confettiRain(confettiTotalFrames-m.confetti, confettiWidth(panelWidth)) + "\n" + s
 		}
 		if !m.workDone() {
 			s += m.spinner.View() + " " + flavorView(m.workPhase, len(m.workEvents)) + "\n"
@@ -1123,6 +1107,9 @@ func (m model) View() string {
 		if m.workPhase != "" && m.workTotal > 0 {
 			s += fmt.Sprintf("Phase: %s (%d/%d)\n", m.workPhase, m.workCompleted, m.workTotal)
 			if !m.workDone() {
+				if withMascot {
+					m.progress.Width = clampGlowWidth(panelWidth - 6)
+				}
 				s += m.progress.ViewAs(float64(m.workCompleted)/float64(m.workTotal)) + "\n"
 			}
 		}
@@ -1144,35 +1131,37 @@ func (m model) View() string {
 				s += warningBadge.Render(fmt.Sprintf("Warning: Build completed with %d error(s). Press 'd' to view diagnostics.", m.stats.ErrorCount)) + "\n"
 			}
 		}
-		if m.workDone() {
+		if panelWidth > 0 && panelWidth < 88 {
+			s += "\nd: Diagnostics   ?: Help"
+			if m.workDone() {
+				s += "\nEnter or Esc: Menu"
+			}
+		} else if m.workDone() {
 			s += "\nPress d for diagnostics • Press ?/h for help • Press Enter or Esc to return to menu"
 		} else {
 			s += "\nPress d for diagnostics • Press ?/h for help • Working…"
 		}
+		if withMascot {
+			cook := m.show
+			cook.act, cook.trick = m.choices[m.cursor].act, 0
+			if m.workErr != nil {
+				cook.act = janitor
+			} else if m.confetti > 0 {
+				cook.trick = m.confetti
+			}
+			panel := boxBorder.Width(panelWidth - 2).Render(s)
+			if lipgloss.Height(panel) <= m.height {
+				view := lipgloss.JoinHorizontal(lipgloss.Center, cook.art(spriteWidth, 16), panel)
+				return lipgloss.PlaceVertical(m.height, lipgloss.Center, view)
+			}
+		}
 		if m.width > 0 {
-			return boxBorder.MaxWidth(m.width).Render(s)
+			return boxBorder.Width(max(1, m.width-2)).Render(s)
 		}
 		return s
 
 	case screenServe:
-		port := m.cfg.Port
-		if port == 0 {
-			port = config.DefaultConfig().Port
-		}
-		s := accentStyle.Render(animatedRaoul(m.frame))
-		s += "\n\n"
-		s += titleStyle.Render(fmt.Sprintf("Serving site on http://127.0.0.1:%d", port)) + "\n"
-		if m.cfg.WatchMode {
-			s += successBadge.Render("Watch Mode: ENABLED (Live Reload active)") + "\n"
-		} else {
-			s += subtleStyle.Render("Watch Mode: DISABLED") + "\n"
-		}
-		s += infoBadge.Render("Server Status: RUNNING") + " " + pulseDots(m.frame) + "\n\n"
-		s += "Press d for diagnostics • Press ?/h for help • Press Esc or q to stop serving and return to menu"
-		if m.width > 0 {
-			return lipgloss.NewStyle().MaxWidth(m.width).Render(s)
-		}
-		return s
+		return m.stageView()
 
 	}
 
