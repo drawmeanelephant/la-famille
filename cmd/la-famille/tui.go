@@ -330,16 +330,17 @@ func runServer(server *http.Server, report func(tea.Msg)) {
 func (m *model) startWatcher() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	m.watcherCancel = cancelWatch
+	go runWatcher(watchCtx, m.cfg)
+}
 
-	go func(ctx context.Context, c config.Config) {
-		if err := watcher.Watch(ctx, c, func(res generator.BuildResult, buildErr error) {
-			if p != nil {
-				p.Send(statsUpdateMsg{res: res, err: buildErr})
-			}
-		}); err != nil {
-			slog.Error("Watcher thread exited", "error", err)
+func runWatcher(ctx context.Context, cfg config.Config) {
+	if err := watcher.Watch(ctx, cfg, func(res generator.BuildResult, buildErr error) {
+		if p != nil {
+			p.Send(statsUpdateMsg{res: res, err: buildErr})
 		}
-	}(watchCtx, m.cfg)
+	}); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("Watcher thread exited", "error", err)
+	}
 }
 
 func serveMux(cfg config.Config, watch bool) *http.ServeMux {
