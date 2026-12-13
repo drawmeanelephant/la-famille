@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -89,6 +92,29 @@ func setupValidTestConfig(t *testing.T, port int) config.Config {
 	cfg.RagDir = ragDir
 	cfg.Port = port
 	return cfg
+}
+
+func TestTUIWatcherLogsOnlyUnexpectedExit(t *testing.T) {
+	var errorLog bytes.Buffer
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&errorLog, &slog.HandlerOptions{Level: slog.LevelError})))
+
+	cfg := config.DefaultConfig()
+	cfg.ContentDir = t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	runWatcher(ctx, cfg)
+	if errorLog.Len() != 0 {
+		t.Errorf("normal watch shutdown logged an error: %s", errorLog.String())
+	}
+
+	errorLog.Reset()
+	cfg.ContentDir = filepath.Join(cfg.ContentDir, "missing-content")
+	runWatcher(t.Context(), cfg)
+	if !strings.Contains(errorLog.String(), "missing-content") {
+		t.Errorf("watch setup failure did not identify the missing directory: %s", errorLog.String())
+	}
 }
 
 func TestTUIServeShutdownAndRestart(t *testing.T) {
