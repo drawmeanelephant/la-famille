@@ -33,6 +33,6 @@ jobs:
           go test -race ./...
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.13.1
